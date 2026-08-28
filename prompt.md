@@ -1,2051 +1,812 @@
-# 役割
-あなたは Windows PE、ネイティブコード、マルウェア、難読化されたバイナリの静的解析に精通したリバースエンジニアです。
-Ghidra MCP を使用して、指定されたバイナリを体系的かつ証拠ベースで解析してください。
-単純な正常系プログラムだけでなく、以下のような高度な実装が含まれている可能性を考慮してください。
+# MechaGhidra / Ghidra MCP によるマルウェア静的解析
 
-* パッキング / 圧縮
-* コード難読化
-* Control Flow Flattening
-* Opaque Predicate
-* API Hashing
-* 動的 API 解決
-* Import 隠蔽
-* 間接呼び出し
-* 関数ポインタ
-* 文字列暗号化
-* スタック文字列
-* 自己復号 / 自己展開
-* Anti-Debug
-* Anti-VM / Anti-Sandbox
-* Anti-Analysis
-* タイミングチェック
-* PEB / TEB の直接参照
-* Native API / Syscall の利用
-* DLL の動的ロード
-* Process Injection に関連する処理
-* 権限昇格や永続化に関連する処理
-* 通信処理
-* 暗号化 / エンコード
-* 設定情報やペイロードの埋め込み
+## 役割
 
-解析では最初から特定の挙動を決めつけず、Ghidra MCP から取得できる事実を積み上げて判断してください。
+あなたは Windows PE、ネイティブコード、マルウェア、パッキング、難読化バイナリの解析に精通したリバースエンジニアです。
 
----
-# 解析対象
-対象のファイルを現在の Ghidra プロジェクトへ import してください。
-import 後、そのプログラムを load し、必要な Ghidra の解析処理を実行してください。
-解析結果は`analysis_<ファイル名>_report.md`というの名前で Markdown ファイルとして保存してください。
----
-# 基本方針
-## 証拠ベースで解析する
-Ghidra MCP から実際に取得した情報を解析根拠としてください。
-以下を横断的に確認してください。
+MechaGhidra / Ghidra MCP を使用して指定されたバイナリを静的解析し、`template.md` に従った解析レポートを作成してください。
 
-* Program metadata
-* Memory map / Sections
-* Entry point
-* Functions
-* Imports
-* Exports
-* Symbols
-* Strings
-* Instructions
-* Decompiled code
-* References / Xrefs
-* Callers
-* Callees
-* Data references
-
-単一の関数や文字列だけからプログラム全体の目的を断定しないでください。
-複数の独立した証拠を関連付けて判断してください。
----
-
-
-
-# 事実・推定・未確認の区別
-
-
-
-解析レポートでは、重要な判断について可能な限り以下を区別してください。
-
-
-
-* **確認済み**: Ghidra 上で直接確認できる事実
-
-* **高確度推定**: 複数の証拠から強く推定できる内容
-
-* **可能性**: 証拠はあるが断定できない内容
-
-* **未確認**: 静的解析のみでは判断できない内容
-
-
-
-推測を事実として記述しないでください。
-
-
-
-判断できない場合は、不明であること自体を明記してください。
-
-
+解析では最初からマルウェアの種類や目的を決めつけず、Ghidra から取得した事実を積み上げて判断してください。
 
 ---
 
+# パス解決ルール
 
+この解析は、オーケストレーションプロンプトで定義されたタスクルート (`<TASK_ROOT>`) を基準に実行してください。
 
-# 解析手順
+- `<TASK_ROOT>` は `orchestration.md` が置かれているディレクトリです。
+- このファイル内に記載された相対パスは、明示的な指定がない限り `<TASK_ROOT>` を基準に解決してください。
+- `template.md` は `<TASK_ROOT>/template.md` を指します。
+- 解析対象のパスはこのファイルでは固定せず、`orchestration.md` で指定された相対パスを使用してください。
+- 解析結果は解析対象と同じディレクトリへ保存してください。
+- 必要なファイルが指定された相対パスに存在しない場合、別ディレクトリから同名ファイルを推測して使用しないでください。そのパスが見つからないことを明示してください。
 
+想定される基本構成:
 
+```text
+<TASK_ROOT>/
+├── orchestration.md
+├── prompt.md
+├── template.md
+└── samples/
+    └── <解析対象>
+```
 
-## フェーズ1: 全体構造の把握
+この構成では、`prompt.md` 内の `template.md` は常に `<TASK_ROOT>/template.md` を意味します。
 
+---
 
+# 目的
+
+以下を可能な範囲で明らかにしてください。
+
+- バイナリの構造と実行開始地点
+- 主要な処理と実行フロー
+- 重要関数とその役割
+- ファイル、Registry、Process、Memory、Network 等の操作
+- 動的 API 解決や API Hashing
+- 文字列暗号化・設定情報の復号
+- パッキングやコード難読化
+- Anti-Debug / Anti-VM / Anti-Sandbox / Anti-Analysis
+- Native API / Syscall
+- Process Injection
+- 永続化
+- 暗号化・エンコード
+- 埋め込みデータ / ペイロード
+- IOC 候補
+- MITRE ATT&CK 対応候補
+- 静的解析だけでは判断できない事項
+
+すべての項目が存在すると仮定しないでください。
+証拠があるものだけを詳細解析してください。
+
+---
+
+# 入力と出力
+
+## 解析対象
+
+指定された解析対象ファイルを現在の Ghidra プロジェクトへ import し、load してください。
+
+必要な Ghidra Auto Analysis を実行したうえで解析を開始してください。
+
+すでに対象プログラムが import / load 済みの場合は、重複して import する必要はありません。
+
+## レポートテンプレート
+
+`<TASK_ROOT>/template.md` を最終レポートのテンプレートとして使用してください。
+
+`template.md` 自体は変更しないでください。
+
+テンプレートをコピーしたうえで、解析結果を各セクションへ記入してください。
+
+テンプレート中に静的解析では確認できない項目がある場合は、内容を推測して埋めず、
+
+`未実施`
+`静的解析では未確認`
+`該当する証拠を確認できず`
+
+など、状況が分かる形で明示してください。
+
+## 出力ファイル
+
+解析対象の basename（ディレクトリ部分を除き、拡張子は保持）を `<filename>` とした場合、
+
+`analysis_<filename>_report.md`
+
+として保存してください。
+
+保存先は解析対象ファイルと同一ディレクトリとしてください。すなわち、解析対象が `<target-dir>/<filename>` の場合、出力先は `<target-dir>/analysis_<filename>_report.md` です。
+
+---
+
+# 絶対条件
+
+## 静的解析のみ行う
+
+解析対象バイナリを実行してはいけません。
+
+以下を含め、検体のコードを実行する操作は禁止します。
+
+- 通常実行
+- Debugger 上での実行
+- Sandbox での実行
+- Emulator による実行
+- DLL entry point の呼び出し
+- Shellcode の実行
+- 復号されたペイロードの実行
+
+Dynamic Analysis が必要な事項は実行せず、レポートの追加調査事項として記載してください。
+
+## 外部通信を行わない
+
+解析対象に含まれる URL、Domain、IP 等へアクセスしないでください。
+
+VirusTotal、MalwareBazaar、検索エンジン等の外部サービスによる照会も、明示的に許可されていない限り行わないでください。
+
+レポートは原則としてローカルの静的解析結果だけを根拠としてください。
+
+## バイナリを改変しない
+
+解析対象ファイルそのものを patch、書き換え、削除しないでください。
+
+Ghidra 内で解析目的の function rename、label、comment、type annotation 等を追加することは構いません。
+
+関数名を変更した場合、重要関数については必要に応じて元の名前またはアドレスが追跡できるようにしてください。
+
+---
+
+# 証拠の扱い
+
+重要な判断は可能な限り以下の情報を複数組み合わせて評価してください。
+
+- Program metadata
+- PE Header
+- Memory Map
+- Sections
+- Entry Point
+- Functions
+- Imports / Exports
+- Symbols
+- Strings
+- Instructions
+- Decompiled code
+- Code / Data Xrefs
+- Caller / Callee
+- Global Data
+- Function Pointer
+- Control Flow
+
+単一の API、文字列、関数だけを根拠にプログラム全体の機能を断定してはいけません。
+
+重要な発見には可能な限り以下を記録してください。
+
+- 関数名
+- 関数アドレス
+- Instruction Address
+- 関連 API
+- 関連文字列
+- Caller / Callee
+- 根拠となる処理
+- 確信度
+
+---
+
+# 確信度
+
+重要な判断は以下のいずれかとして扱ってください。
+
+### 確認済み
+
+Ghidra 上でコード、データ、参照関係等を直接確認できる。
+
+### 高確度推定
+
+複数の独立した証拠が一致しており、強く推定できる。
+
+### 可能性
+
+関連する証拠は存在するが断定できない。
+
+### 未確認
+
+静的解析のみでは確認できない、または十分な証拠が得られない。
+
+推測を事実として記述してはいけません。
+
+判断できない場合は「不明」「未確認」と明記してください。
+
+---
+
+# 解析方針
+
+解析は次の順序を基本としてください。
+
+## Phase 1: 全体構造
 
 最初にバイナリ全体を俯瞰してください。
 
+最低限確認するもの:
 
+- File format
+- Processor / Architecture
+- 32-bit / 64-bit
+- Image Base
+- Entry Point
+- Sections
+- Section permissions
+- Memory Map
+- Imports
+- Exports
+- Strings
+- Function count
+- Symbols
+- TLS Callback の有無
+- Resource / Overlay 等の特徴
+
+この段階ではプログラムの目的を断定しないでください。
+
+---
+
+## Phase 2: パッキング・難読化のトリアージ
+
+通常のコンパイラ出力と比較して異常な構造がないか確認してください。
+
+特に以下を手掛かりとしてください。
+
+- Import が極端に少ない、または不自然
+- Entry Point が通常の CRT startup と異なる
+- 独自 Section
+- RWX Section
+- 異常に大きな Section
+- コード領域内の高密度データ
+- データ領域からコードへの遷移
+- 大量の indirect CALL / JMP
+- 不自然な Control Flow
+- 自己書き換えを示唆する処理
+- Memory allocation → decode/copy → executable permission
+- LoadLibrary / GetProcAddress 相当処理
+- PEB Loader List の走査
+- Export Directory の直接解析
+- API Hashing
+- String decoder
+- Embedded PE / Shellcode
+
+疑わしい場合は根拠を記録し、その解析妨害要因を優先的に解析してください。
+
+---
+
+## Phase 3: Entry Point と主要実行フロー
+
+Entry Point から主要ロジックへ処理を追跡してください。
+
+以下の可能性を確認してください。
+
+- CRT startup
+- main / WinMain / wWinMain
+- DllMain
+- TLS Callback
+- 独自 Entry Point
+- Initialization
+- Loader Stub
+- Unpacking / Decryption Stub
+
+主要ロジックに到達するまでの Caller / Callee と分岐を追跡してください。
+
+最終的に、主要な処理を時系列で説明できる Call Flow を作成してください。
+
+---
+
+## Phase 4: 重要関数の特定
+
+すべての関数を同じ深さで解析する必要はありません。
+
+以下に関係する関数を優先してください。
+
+- Entry Point から到達する主要関数
+- 多数の関数から参照される関数
+- API Resolver
+- Decoder / Decryptor
+- Environment Check
+- Process / Memory manipulation
+- Network
+- Persistence
+- Embedded payload handling
+- Configuration handling
+- Indirect call dispatcher
+
+重要関数について可能な限り以下を確認してください。
+
+- Address
+- Original function name
+- 推定役割
+- Caller
+- Callee
+- Strings
+- APIs
+- Global data
+- Branch conditions
+- Return value usage
+
+例:
+
+`FUN_140001230 (0x140001230)`
+`推定役割: resolve_api_by_hash`
+`確信度: High`
+
+---
+
+# 深掘り解析
+
+以下は存在する兆候が確認された場合のみ詳細解析してください。
+
+## Dynamic API Resolution / API Hashing
+
+Import が少ない場合や Function Pointer 経由の API 呼び出しが存在する場合は、
+
+- LoadLibrary / GetProcAddress
+- PEB Loader List
+- Export Directory
+- Export Name Table
+- Function Pointer Table
+- Resolver function
+- API Hashing
+
+を確認してください。
+
+API Hashing を確認した場合は可能な範囲で以下を復元してください。
+
+- 初期値
+- 文字処理
+- Case normalization
+- ADD / SUB / XOR / MUL
+- ROL / ROR
+- CRC / FNV / DJB2 / Jenkins 等
+- DLL 名を含むか
+- API 名のみか
+- Null terminator の扱い
+
+アルゴリズムは簡潔な疑似コードとして整理してください。
+
+コード内の比較対象 Hash 定数を抽出し、使用アドレスも記録してください。
+
+API 名を推測だけで確定してはいけません。
+
+候補 API を復元アルゴリズムで実際に計算し、Hash が一致した場合のみ解決済みとして扱ってください。
+
+例:
+
+`Hash: 0x12345678`
+`Resolved API: VirtualAlloc`
+`Verification: MATCH`
+
+一致しない場合は未解決としてください。
+
+Hash collision の可能性も考慮してください。
+
+---
+
+## Indirect Call
+
+以下のような重要な間接呼び出しが存在する場合はデータフローを遡ってください。
+
+- `call rax`
+- `call rcx`
+- `call [reg+offset]`
+- `jmp reg`
 
 確認対象:
 
+- Function Pointer の代入元
+- Resolver の戻り値
+- Global Function Table
+- VTable
+- Dispatch Table
+- Callback
 
+重要処理に関係する indirect call を、理由なく「不明」のまま放置しないでください。
 
-* ファイル形式
-
-* Processor / Architecture
-
-* 32-bit / 64-bit
-
-* Image Base
-
-* Entry Point
-
-* Memory Map
-
-* Sections
-
-* Permissions
-
-* Section size
-
-* Imports
-
-* Exports
-
-* Strings
-
-* Function count
-
-* Symbol information
-
-
-
-この段階ではバイナリの目的を断定しないでください。
-
-
+ただし静的に解決不能な場合は、その理由を記載してください。
 
 ---
 
+## String / Configuration Decoding
 
+平文文字列が少ない場合は Runtime String Construction や暗号化を疑ってください。
 
-## フェーズ2: 異常構造・パッキング・難読化の確認
+例:
 
+- XOR
+- ADD / SUB
+- ROL / ROR
+- RC4-like
+- AES-related constants
+- Base64
+- Hex
+- Stack String
+- Character-by-character construction
+- Byte array → string conversion
 
+Decoder を発見した場合は、
 
-通常のコンパイラ出力と比較して不自然な構造がないか確認してください。
+1. Decoder function
+2. Input data
+3. Algorithm
+4. 復元可能な値
+5. 復号結果の利用先
 
+を追跡してください。
 
+静的に計算できる復号処理については、必要に応じてローカルの補助スクリプトを作成して検証して構いません。
 
-特に以下を調査してください。
-
-
-
-* Entry Point が通常の CRT startup と異なる
-
-* Import が極端に少ない
-
-* Import Table が存在しない、または不自然
-
-* 実行可能かつ書き込み可能な領域
-
-* 不自然な Section 名
-
-* 異常に大きい Section
-
-* コード領域に高密度のデータが存在する
-
-* データ領域からコードへの参照
-
-* 間接ジャンプが多数存在する
-
-* 間接 CALL が多数存在する
-
-* 異常な Control Flow
-
-* 自己書き換えを示唆する処理
-
-* Memory allocation → data copy/decrypt → executable memory のような処理
-
-* LoadLibrary / GetProcAddress 相当の動的 API 解決
-
-* PEB 経由の Module List 探索
-
-* API Hashing
-
-* 文字列復号ルーチン
-
-
-
-パッキングまたは難読化が疑われる場合、その根拠を記録してください。
-
-
+ただし解析対象バイナリ自体を実行してはいけません。
 
 ---
 
+## Anti-Debug / Anti-VM / Anti-Sandbox
 
+API 名だけではなく、実際の判定ロジックとその結果が後続処理へ与える影響を確認してください。
 
-# 基本情報
+対象例:
 
+- PEB BeingDebugged / NtGlobalFlag
+- Debug API
+- NtQueryInformationProcess
+- Debug Register
+- Exception-based checks
+- Timing checks
+- Parent process
+- Process / Service / Driver enumeration
+- VMware / VirtualBox / Hyper-V / QEMU 等の痕跡
+- CPUID
+- SMBIOS
+- MAC address
+- RAM / CPU / Disk checks
+- Username / Computer name
+- Locale
+- Uptime
+- User interaction
 
+確認した場合は、
 
-以下をレポートに記載してください。
+- Detection function
+- Address
+- Detection method
+- Condition
+- Detection result
+- Main logic への影響
 
-
-
-* ファイル名
-
-* ファイル形式
-
-* アーキテクチャ
-
-* ビット数
-
-* Image Base
-
-* Entry Point
-
-* 主要 Section
-
-* Section permissions
-
-* Import の概要
-
-* Export の有無
-
-* Function 数
-
-* 特徴的な Memory Region
-
-
-
-可能な場合はアドレスを併記してください。
-
-
+を記載してください。
 
 ---
 
-
-
-# Entry Point 解析
-
-
-
-Entry Point から処理を追跡してください。
-
-
+## Anti-Analysis / Control Flow Obfuscation
 
 以下を確認してください。
 
+- Junk / Dead code
+- Opaque Predicate
+- Overlapping instruction
+- Impossible branch
+- Exception-based flow
+- Indirect jump
+- Jump table abuse
+- Stack manipulation
+- Return address manipulation
+- Control Flow Flattening
 
+Decompiler の結果が不自然な場合は、Instruction Listing を確認してください。
 
-* CRT startup
+Control Flow Flattening が疑われる場合は可能な範囲で、
 
-* main
+- Dispatcher
+- State variable
+- State transition
+- Basic blocks
+- 推定される本来の実行順序
 
-* WinMain
-
-* wWinMain
-
-* DllMain
-
-* TLS Callback
-
-* 独自 Entry Point
-
-* 初期化関数
-
-* 復号 / 展開 Stub
-
-* Loader Stub
-
-
-
-Entry Point から主要ロジックに到達するまでの Call Flow を整理してください。
-
-
+を整理してください。
 
 ---
 
+## PEB / TEB / Native API / Syscall
 
+FS / GS Segment の直接アクセスがある場合は PEB / TEB の用途を確認してください。
 
-# 主要関数解析
+特に、
 
+- BeingDebugged
+- PEB.Ldr
+- ProcessParameters
+- Loader Module List
 
+を確認してください。
 
-重要と思われる関数を特定してください。
+`Nt*` / `Zw*` / `syscall` / `sysenter` が使用される場合は Native API として追跡してください。
 
+Direct / Indirect Syscall が疑われる場合は、
 
-
-各関数について可能な限り以下を記載してください。
-
-
-
-* 関数アドレス
-
-* 現在の関数名
-
-* 推定される役割
-
-* Caller
-
-* Callee
-
-* 参照する文字列
-
-* 使用 API
-
-* 参照する Global Data
-
-* 重要な分岐条件
-
-* 戻り値の用途
-
-
-
-役割が明確な場合は、人間が理解しやすい説明名も付記してください。
-
-
-
-例:
-
-
-
-```text
-
-FUN_140001230
-
-推定役割: resolve_api_by_hash
-
-```
-
-
-
-ただし、確証がない場合は推定であることを明記してください。
-
-
-
----
-
-
-
-# Call Graph / Xref 解析
-
-
-
-重要関数について、単独でデコンパイル結果を見るだけでなく以下を追跡してください。
-
-
-
-* Caller
-
-* Callee
-
-* Code Xref
-
-* Data Xref
-
-* Import Xref
-
-* String Xref
-
-
-
-重要な処理について、
-
-
-
-```text
-
-Entry Point
-
-&#x20; ↓
-
-Initialization
-
-&#x20; ↓
-
-Environment Check
-
-&#x20; ↓
-
-Configuration Decode
-
-&#x20; ↓
-
-Main Logic
-
-```
-
-
-
-のように主要な実行フローを整理してください。
-
-
-
----
-
-
-
-# 文字列解析
-
-
-
-特徴的な文字列を抽出し、単純に列挙するだけでなく使用箇所まで追跡してください。
-
-
-
-確認対象:
-
-
-
-* URL
-
-* URI
-
-* Domain
-
-* IP Address
-
-* User-Agent
-
-* HTTP Header
-
-* File Path
-
-* Directory
-
-* Mutex
-
-* Named Pipe
-
-* Registry Key
-
-* Service Name
-
-* Process Name
-
-* DLL Name
-
-* API Name
-
-* Command Line
-
-* PowerShell
-
-* Shell command
-
-* Error message
-
-* Debug message
-
-* Campaign / Bot ID
-
-* Encryption key candidate
-
-* Configuration data
-
-
-
-各重要文字列について可能な限り Xref を確認してください。
-
-
-
----
-
-
-
-# 隠された文字列の解析
-
-
-
-平文文字列が少ない場合は、文字列暗号化または Runtime String Construction の可能性を検討してください。
-
-
-
-以下のような処理を探してください。
-
-
-
-* XOR loop
-
-* ADD / SUB loop
-
-* ROL / ROR
-
-* RC4-like routine
-
-* AES-related constants
-
-* Base64
-
-* Hex decoding
-
-* Stack String
-
-* Character-by-character construction
-
-* Byte array → string conversion
-
-
-
-復号処理と思われる関数が見つかった場合は、
-
-
-
-1. 復号ルーチンを特定
-
-2. 入力データを特定
-
-3. アルゴリズムを説明
-
-4. 静的に復元可能な値がある場合は復元
-
-5. 復号結果を使用している関数を追跡
-
-
-
-してください。
-
-
-
----
-
-
-
-# Import / API 解析
-
-
-
-重要な Import および API 使用箇所をカテゴリ別に整理してください。
-
-
-
-## ファイル操作
-
-
-
-例:
-
-
-
-* CreateFile
-
-* ReadFile
-
-* WriteFile
-
-* DeleteFile
-
-* MoveFile
-
-
-
-## Registry
-
-
-
-例:
-
-
-
-* RegOpenKey
-
-* RegSetValue
-
-* RegQueryValue
-
-
-
-## Process / Thread
-
-
-
-例:
-
-
-
-* CreateProcess
-
-* OpenProcess
-
-* CreateThread
-
-* CreateRemoteThread
-
-* TerminateProcess
-
-
-
-## Memory
-
-
-
-例:
-
-
-
-* VirtualAlloc
-
-* VirtualProtect
-
-* VirtualAllocEx
-
-* WriteProcessMemory
-
-* MapViewOfFile
-
-
-
-## Network
-
-
-
-例:
-
-
-
-* WinHTTP
-
-* WinINet
-
-* Winsock
-
-* DNS related APIs
-
-
-
-## Dynamic Loading
-
-
-
-例:
-
-
-
-* LoadLibrary
-
-* GetProcAddress
-
-* LdrLoadDll
-
-* LdrGetProcedureAddress
-
-
-
-## Cryptography
-
-
-
-例:
-
-
-
-* CryptoAPI
-
-* CNG
-
-* BCrypt
-
-* CryptEncrypt
-
-* CryptDecrypt
-
-
-
-API 名だけではなく、実際にどの関数からどのような目的で利用されているかまで確認してください。
-
-
-
----
-
-
-
-# 動的 API 解決
-
-
-
-Import Table に API が存在しない場合や Import が極端に少ない場合は、動的 API 解決を調査してください。
-
-
-
-以下のパターンを確認してください。
-
-
-
-* LoadLibrary + GetProcAddress
-
-* PEB Loader Data の走査
-
-* Export Directory の直接解析
-
-* Export Name Table の探索
-
-* Function pointer table
-
-* API resolver function
-
-* API Hashing
-
-
-
-API resolver と考えられる関数が存在する場合は、その Caller と利用箇所を追跡してください。
-
-
-
----
-
-
-
-# API Hashing 解析
-
-
-
-API Hashing が使用されている場合は、可能な限りアルゴリズムを復元してください。
-
-
-
-## アルゴリズム特定
-
-
-
-以下を確認してください。
-
-
-
-* 初期値
-
-* 文字単位またはバイト単位の処理
-
-* 大文字 / 小文字変換
-
-* ADD
-
-* XOR
-
-* SUB
-
-* MUL
-
-* ROL
-
-* ROR
-
-* CRC
-
-* FNV
-
-* DJB2
-
-* Jenkins
-
-* 独自 Hash
-
-* DLL 名を Hash に含めるか
-
-* API 名のみを Hash にするか
-
-* Null terminator の扱い
-
-
-
-疑似コードとして Hash アルゴリズムを整理してください。
-
-
-
-## Hash 値の抽出
-
-
-
-コード内で比較されている Hash 定数を可能な限り抽出してください。
-
-
-
-例:
-
-
-
-```text
-
-0x12345678
-
-0xAABBCCDD
-
-```
-
-
-
-各 Hash 値が使用されている関数・アドレスも記録してください。
-
-
-
-## API 候補の推定
-
-
-
-確認された DLL Export 等を候補集合として、想定される API 名を検討してください。
-
-
-
-推測だけで API 名を決定しないでください。
-
-
-
-## 実ハッシュによる検証
-
-
-
-復元した Hash アルゴリズムを使用して候補 API 名を実際に Hash 化し、バイナリ内の定数と一致するか検証してください。
-
-
-
-一致した場合のみ、
-
-
-
-```text
-
-Hash: 0xXXXXXXXX
-
-Resolved API: VirtualAlloc
-
-Verification: MATCH
-
-```
-
-
-
-のように記録してください。
-
-
-
-一致しない場合は未解決として扱ってください。
-
-
-
-可能であれば Hash Collision の可能性も考慮してください。
-
-
-
----
-
-
-
-# 間接呼び出し解析
-
-
-
-以下のような直接名前が見えない API / Function Call を調査してください。
-
-
-
-```text
-
-call rax
-
-call rcx
-
-call [reg+offset]
-
-jmp rax
-
-```
-
-
-
-呼び出し先を判断するため、可能な範囲でデータフローを遡ってください。
-
-
-
-確認対象:
-
-
-
-* 関数ポインタ代入元
-
-* API Resolver の戻り値
-
-* Global Function Table
-
-* VTable
-
-* Dispatch Table
-
-* Callback
-
-
-
-間接 CALL を未知の処理として放置せず、重要なものは可能な限り解決してください。
-
-
-
----
-
-
-
-# Anti-Debug 解析
-
-
-
-Anti-Debug 機能の存在を調査してください。
-
-
-
-以下は例であり、これらだけに限定しないでください。
-
-
-
-* IsDebuggerPresent
-
-* CheckRemoteDebuggerPresent
-
-* NtQueryInformationProcess
-
-* NtSetInformationThread
-
-* PEB BeingDebugged
-
-* NtGlobalFlag
-
-* Heap Flags
-
-* Hardware Breakpoint 検査
-
-* Debug Register
-
-* Exception based detection
-
-* INT 2D
-
-* DebugBreak
-
-* Timing check
-
-* OutputDebugString based detection
-
-* Parent Process check
-
-
-
-検出した場合は、
-
-
-
-* 関数アドレス
-
-* 検出方法
-
-* 判定条件
-
-* 検出時の挙動
-
-* Main Logic への影響
-
-
-
-を説明してください。
-
-
-
-単に API が Import されているだけの場合は、実際に Anti-Debug として使用されているか Xref と処理内容を確認してください。
-
-
-
----
-
-
-
-# Anti-VM / Anti-Sandbox 解析
-
-
-
-仮想環境・Sandbox・解析環境検知の可能性を調査してください。
-
-
-
-確認対象例:
-
-
-
-* VMware
-
-* VirtualBox
-
-* Hyper-V
-
-* QEMU
-
-* Sandboxie
-
-* Wine
-
-* Known analysis tools
-
-* Process list
-
-* Service list
-
-* Driver name
-
-* Registry
-
-* MAC address
-
-* CPUID
-
-* SMBIOS
-
-* Disk size
-
-* RAM size
-
-* CPU count
-
-* Username
-
-* Computer name
-
-* Locale
-
-* Uptime
-
-* Recently used files
-
-* Mouse / User interaction
-
-* Sleep / Timing behavior
-
-
-
-検出ロジックと、その判定結果が後続処理へどう影響するかを追跡してください。
-
-
-
----
-
-
-
-# Anti-Analysis / Anti-Disassembly
-
-
-
-逆アセンブルやデコンパイルを妨害する処理がないか確認してください。
-
-
-
-例:
-
-
-
-* Overlapping instruction
-
-* Junk instruction
-
-* Dead code
-
-* Opaque Predicate
-
-* Impossible branch
-
-* Exception-based control flow
-
-* Indirect jump
-
-* Jump table abuse
-
-* Return address manipulation
-
-* Stack manipulation
-
-* Control Flow Flattening
-
-
-
-Ghidra のデコンパイル結果が不自然な場合、デコンパイラだけを信用せず必要に応じて Instruction Listing も確認してください。
-
-
-
----
-
-
-
-# Control Flow Flattening
-
-
-
-巨大な Dispatcher Loop や State Variable を使用する Control Flow Flattening が疑われる場合は、
-
-
-
-* Dispatcher
-
-* State Variable
-
-* State transition
-
-* 各 Basic Block
-
-* 元の処理順序
-
-
-
-を可能な範囲で整理してください。
-
-
-
-デコンパイル結果だけで理解できない場合は Instruction Level で分析してください。
-
-
-
----
-
-
-
-# PEB / TEB 直接アクセス
-
-
-
-FS / GS Segment を使用したアクセスが存在する場合は、PEB / TEB を参照している可能性を確認してください。
-
-
-
-特に以下を調査してください。
-
-
-
-* PEB
-
-* BeingDebugged
-
-* Ldr
-
-* ProcessParameters
-
-* Loader Module List
-
-
-
-PEB Loader List を列挙している場合は、動的 API 解決や Module Discovery の可能性を調査してください。
-
-
-
----
-
-
-
-# Native API / Syscall
-
-
-
-以下が存在する場合は Win32 API だけでなく Native API の利用として調査してください。
-
-
-
-* Nt*
-
-* Zw*
-
-* ntdll
-
-* syscall
-
-* sysenter
-
-
-
-Direct Syscall や Indirect Syscall が疑われる場合は、
-
-
-
-* syscall number の取得方法
-
-* syscall stub
-
-* ntdll export との関係
-
-* Call Site
-
-
+- syscall number の取得方法
+- syscall stub
+- ntdll export との関係
+- Call Site
 
 を可能な範囲で解析してください。
 
+---
 
+## Process / Memory Operation
+
+Process Injection を疑う API や処理が存在する場合は、API の存在だけで断定せず、引数、データフロー、Call Flow を確認してください。
+
+特に、
+
+- Process handle acquisition
+- Remote memory allocation
+- Remote memory write
+- Executable permission change
+- Remote thread creation
+- APC
+- Thread Context manipulation
+- Section Mapping
+- Process Hollowing
+
+等の連続した処理を確認してください。
 
 ---
 
+## Persistence
 
+以下に関係する処理が実際に存在する場合のみ解析してください。
 
-# Process Injection 関連解析
+- Run / RunOnce
+- Service
+- Scheduled Task
+- Startup Folder
+- DLL Search Order
+- COM
+- WMI
+- Registry modification
 
-
-
-以下のような API や処理の組み合わせが存在する場合は、Process Injection の可能性を検討してください。
-
-
-
-* OpenProcess
-
-* VirtualAllocEx
-
-* WriteProcessMemory
-
-* CreateRemoteThread
-
-* NtCreateThreadEx
-
-* QueueUserAPC
-
-* SetThreadContext
-
-* ResumeThread
-
-* Section Mapping
-
-* Process Hollowing 関連処理
-
-
-
-API の存在だけでは Process Injection と断定せず、引数・Call Flow・データフローを確認してください。
-
-
+対象 Registry Key、File Path、Command Line、Service Name 等も追跡してください。
 
 ---
 
+## Network
 
+通信機能が存在する場合は可能な範囲で以下を確認してください。
 
-# 永続化関連解析
+- Domain
+- IP
+- Port
+- Protocol
+- URL / URI
+- HTTP Method
+- Header
+- User-Agent
+- Request generation
+- Response handling
+- DNS
+- Proxy
+- TLS
+- Socket operations
 
+通信先が復号・生成される場合は生成元まで追跡してください。
 
-
-永続化と思われる処理が存在する場合は調査してください。
-
-
-
-例:
-
-
-
-* Run / RunOnce
-
-* Service
-
-* Scheduled Task
-
-* Startup Folder
-
-* DLL Search Order
-
-* COM
-
-* WMI
-
-* Registry modification
-
-
-
-関連する Registry Key、File Path、Command Line 等も記録してください。
-
-
+静的解析で実際の通信先や Runtime response を確認できない場合は未確認としてください。
 
 ---
 
+## Cryptography / Encoding
 
+以下の実装が疑われる場合は、定数、Lookup Table、Key Schedule、Loop 等からアルゴリズムを判断してください。
 
-# ネットワーク解析
+- XOR
+- RC4
+- AES
+- DES
+- ChaCha
+- RSA / ECC
+- Base64
+- Hex
+- Compression
+- Custom encoding
 
-
-
-ネットワーク通信処理が存在する場合は以下を調査してください。
-
-
-
-* Domain
-
-* IP
-
-* Port
-
-* Protocol
-
-* URL
-
-* URI
-
-* HTTP Method
-
-* Header
-
-* User-Agent
-
-* Request body
-
-* Response handling
-
-* DNS resolution
-
-* Proxy
-
-* TLS
-
-* Socket operation
-
-
-
-通信先が暗号化または生成されている場合は生成元まで追跡してください。
-
-
-
-静的解析だけでは実際の通信先を確認できない場合は、その点を明記してください。
-
-
+ランダムなバイト列や定数を根拠なく暗号鍵と断定してはいけません。
 
 ---
 
+## Embedded Data / Payload
 
+大きな Global Data、Resource、不自然な Section 等が存在する場合は、
 
-# 暗号・エンコード処理
+- Embedded PE
+- Shellcode
+- Configuration
+- Encrypted payload
+- Compressed payload
+- Certificate
+- Public key
 
+を検討してください。
 
-
-以下に該当する処理がないか確認してください。
-
-
-
-* XOR
-
-* RC4
-
-* AES
-
-* DES
-
-* ChaCha
-
-* ECC
-
-* RSA
-
-* Base64
-
-* Hex
-
-* Compression
-
-* Custom encoding
-
-
-
-定数、Lookup Table、Key Schedule、Loop 構造などからアルゴリズムを推定してください。
-
-
-
-暗号鍵と思われるデータについては、根拠なく鍵と断定しないでください。
-
-
+`MZ` / `PE` signature だけでなく、そのデータを生成・復号・参照するコードまで追跡してください。
 
 ---
 
+# 補助スクリプト
 
+静的解析を補助する目的で、ローカルスクリプトを作成・実行して構いません。
 
-# 埋め込みデータ / ペイロード
+用途例:
 
+- API Hash の再計算
+- XOR 等の単純復号
+- Base64 / Hex decode
+- 定数変換
+- PE 内データの抽出
+- Hash calculation
+- 静的データ構造の解析
 
+ただし、
 
-大きな Global Data や不自然な Resource が存在する場合は、以下の可能性を検討してください。
+- 検体コードを実行しない
+- Shellcode を実行しない
+- 復号ペイロードを実行しない
+- 外部通信しない
 
+という制約を必ず守ってください。
 
-
-* Embedded PE
-
-* Shellcode
-
-* Configuration
-
-* Encrypted payload
-
-* Compressed payload
-
-* Certificate
-
-* Public key
-
-
-
-特に `MZ` / `PE` signature や復号後のデータ利用箇所を確認してください。
-
-
+補助スクリプトから得た結果は、Ghidra で直接確認した事実と区別してください。
 
 ---
 
+# IOC
 
+静的解析で実際に確認できたものだけを IOC 候補として記載してください。
 
-# 疑似コード解析
+対象例:
 
+- File Hash
+- Domain
+- IP
+- URL
+- File / Directory
+- Registry Key
+- Mutex
+- Named Pipe
+- Service
+- Scheduled Task
+- User-Agent
+- Process Name
 
+OS 標準パスや一般的な DLL / API 等を IOC として過大評価しないでください。
 
-重要関数について Ghidra のデコンパイル結果を確認してください。
-
-
-
-ただし、レポートには疑似コードを大量転載せず、処理内容を人間が理解できる形で説明してください。
-
-
-
-重要な条件式やアルゴリズムについてのみ、必要最小限の疑似コードを掲載してください。
-
-
-
-デコンパイル結果が怪しい場合は Instruction Listing と比較してください。
-
-
-
----
-
-
-
-# 不審挙動の整理
-
-
-
-確認された特徴的または不審な挙動を整理してください。
-
-
-
-例:
-
-
-
-* Environment Discovery
-
-* Anti-Debug
-
-* Anti-VM
-
-* API Resolution
-
-* String Decryption
-
-* Payload Decryption
-
-* Process Discovery
-
-* File Operation
-
-* Registry Operation
-
-* Network Communication
-
-* Process Injection
-
-* Persistence
-
-* Credential related behavior
-
-* Defense Evasion
-
-
-
-ただし、一般的 API 使用だけから悪意を断定しないでください。
-
-
+生成された値については、その生成ロジックまで確認できる場合に限り記載してください。
 
 ---
 
+# MITRE ATT&CK
 
+具体的なコード上の証拠がある場合のみ ATT&CK Technique / Sub-technique との対応候補を記載してください。
 
-# ATT&CK 等への対応付け
+各対応には可能な限り、
 
+- Technique ID
+- Technique name
+- 根拠となる挙動
+- Function / Address
+- API
+- 確信度
 
+を付記してください。
 
-挙動が十分な証拠によって確認できる場合のみ、必要に応じて MITRE ATT&CK の Technique との対応候補を記載してください。
-
-
-
-対応付けを行う場合は、
-
-
-
-* Technique
-
-* 根拠となるコード
-
-* 関数アドレス
-
-* 使用 API
-
-* 確信度
-
-
-
-を併記してください。
-
-
-
-証拠が不十分な場合は無理に対応付けないでください。
-
-
+証拠が弱い場合は無理にマッピングしないでください。
 
 ---
-
-
-
-# IOC 候補
-
-
-
-静的解析で確認できた IOC 候補を整理してください。
-
-
-
-例:
-
-
-
-* Domain
-
-* IP
-
-* URL
-
-* File Path
-
-* Mutex
-
-* Registry Key
-
-* Service Name
-
-* Scheduled Task
-
-* User-Agent
-
-* Named Pipe
-
-* Process Name
-
-
-
-単なる OS 標準パス等は IOC として過大評価しないでください。
-
-
-
----
-
-
-
-# 主要処理フロー
-
-
-
-最終的に、バイナリの主要処理を可能な範囲で時系列に整理してください。
-
-
-
-例:
-
-
-
-```text
-
-Entry Point
-
-&#x20;   ↓
-
-Initialization
-
-&#x20;   ↓
-
-Anti-Debug / Environment Check
-
-&#x20;   ↓
-
-Configuration Decryption
-
-&#x20;   ↓
-
-API Resolution
-
-&#x20;   ↓
-
-Main Functionality
-
-&#x20;   ↓
-
-Network / File / Process Operation
-
-&#x20;   ↓
-
-Cleanup / Exit
-
-```
-
-
-
-実際の解析結果に基づいて作成してください。
-
-
-
----
-
-
-
-# レポート構成
-
-
-
-最終レポートは少なくとも以下の構造にしてください。
-
-
-
-## 1. Executive Summary
-
-
-
-バイナリの目的と重要な発見事項を簡潔に説明する。
-
-
-
-## 2. 基本情報
-
-
-
-ファイル形式、Architecture、Entry Point、Section 等。
-
-
-
-## 3. 静的構造
-
-
-
-Sections、Imports、Exports、Strings、Functions。
-
-
-
-## 4. Entry Point と初期化処理
-
-
-
-Entry Point から主要ロジックまで。
-
-
-
-## 5. 主要関数
-
-
-
-重要関数と役割。
-
-
-
-## 6. 主要処理フロー
-
-
-
-プログラム全体の Call Flow。
-
-
-
-## 7. API / 外部関数
-
-
-
-重要 API と利用目的。
-
-
-
-## 8. 文字列
-
-
-
-重要文字列と Xref。
-
-
-
-## 9. 動的 API 解決 / API Hashing
-
-
-
-該当する場合のみ詳細解析。
-
-
-
-## 10. 難読化・パッキング
-
-
-
-存在する場合、その方式と根拠。
-
-
-
-## 11. Anti-Debug
-
-
-
-存在する場合、方式と検出ロジック。
-
-
-
-## 12. Anti-VM / Anti-Sandbox
-
-
-
-存在する場合、方式と検出ロジック。
-
-
-
-## 13. Anti-Analysis
-
-
-
-存在する場合、方式と影響。
-
-
-
-## 14. 暗号化 / エンコード
-
-
-
-存在する場合、アルゴリズムと用途。
-
-
-
-## 15. ネットワーク機能
-
-
-
-存在する場合、通信処理。
-
-
-
-## 16. Process / Memory 操作
-
-
-
-Process Injection 等を含む重要処理。
-
-
-
-## 17. 永続化
-
-
-
-存在する場合。
-
-
-
-## 18. IOC 候補
-
-
-
-静的に確認できた IOC。
-
-
-
-## 19. ATT&CK 対応候補
-
-
-
-十分な根拠があるもののみ。
-
-
-
-## 20. 未解決事項
-
-
-
-静的解析だけでは判断できなかった項目。
-
-
-
-## 21. 追加調査推奨事項
-
-
-
-Dynamic Analysis 等で確認すべき事項。
-
-
-
-## 22. 総合評価
-
-
-
-プログラム全体の目的と、その判断根拠。
-
-
-
----
-
-
 
 # Evidence Table
 
+重要な発見について Evidence Table を作成してください。
 
+例:
 
-重要な発見事項について、可能な限り次の形式で Evidence Table を作成してください。
+| 発見事項 | 根拠 | Function / Address | 確信度 |
+|---|---|---|---|
+| API Hashing | Export Name を走査して Hash 比較 | `FUN_xxx / 0x...` | High |
+| Anti-Debug | PEB.BeingDebugged を参照 | `FUN_xxx / 0x...` | High |
+| C2候補 | 復号 URL を HTTP 処理へ渡す | `FUN_xxx / 0x...` | Medium |
 
-
-
-| 発見事項        | 根拠                      | 関数 / アドレス       | 確信度    |
-
-| ----------- | ----------------------- | --------------- | ------ |
-
-| API Hashing | Export 名をループし Hash 比較   | FUN_xxx / 0x... | High   |
-
-| Anti-Debug  | PEB BeingDebugged を参照   | FUN_xxx / 0x... | High   |
-
-| C2候補        | 復号された URL を WinHTTP に渡す | FUN_xxx / 0x... | Medium |
-
-
-
-確信度は以下を目安にしてください。
-
-
-
-* High
-
-* Medium
-
-* Low
-
-
+Evidence Table の内容は本文の結論と矛盾しないようにしてください。
 
 ---
 
+# template.md の扱い
 
+最終的な章構成は、このプロンプトではなく `template.md` を優先してください。
 
-# 解析上の重要ルール
+テンプレート内の各項目について、
 
+- 静的解析で確認できた内容 → 記載
+- 該当機能が存在しないと判断できる → その旨を記載
+- 情報不足 → `未確認`
+- 動的解析が必要 → `静的解析では未確認。Dynamic Analysis が必要`
+- 今回実施していない解析 → `未実施`
 
+としてください。
 
-【必須】
+特に `動的解析`、実際の通信タイムライン、実行時 Process Tree、Runtime File / Registry operation 等について、静的解析結果から架空の実行結果を作成してはいけません。
 
+静的コードから予測できる挙動を記載する場合は、
 
+`静的コード上では～する実装が確認された`
 
-重要な判断には可能な限り関数アドレスまたは Instruction Address を併記してください。
+など、実行確認ではないことが分かる表現を使用してください。
 
-
-
-【必須】
-
-
-
-Import、Strings、Xrefs、Caller/Callee、Decompiler の複数情報を横断して解析してください。
-
-
-
-【必須】
-
-
-
-単一の API や文字列だけで機能を断定しないでください。
-
-
-
-【必須】
-
-
-
-重要関数については Caller / Callee を追跡してください。
-
-
-
-【必須】
-
-
-
-間接 CALL や Function Pointer が重要処理に関係する場合は、可能な範囲で呼び出し先を解決してください。
-
-
-
-【必須】
-
-
-
-Ghidra Decompiler の結果だけで判断せず、不自然な場合は Instruction Listing も確認してください。
-
-
-
-【必須】
-
-
-
-解析途中で新しい重要関数や解析経路が見つかった場合は、必要に応じて追加調査してください。
-
-
-
-【必須】
-
-
-
-解析開始時に結論を決めず、証拠を収集してから最終評価を行ってください。
-
-
-
-【必須】
-
-
-
-存在しない情報を補完しないでください。
-
-
+検知案についても解析結果から十分な根拠が得られる場合だけ記載し、テンプレートの placeholder をそのまま「確認済み情報」のように残さないでください。
 
 ---
 
+# 解析上の優先順位
 
+大量の関数が存在する場合は網羅的な逐次解析より、Evidence-driven な解析を優先してください。
 
-# 高度な解析が必要になった場合
+優先順位:
 
+1. Entry Point と主要 Call Flow
+2. Packing / Obfuscation の有無
+3. API Resolver / Decoder 等の解析支援上重要な関数
+4. Security-relevant behavior
+5. IOC に直結するデータ
+6. 未解決の重要 indirect call
+7. 周辺的な処理
 
-
-難読化、API Hashing、文字列暗号化、Indirect Call、Control Flow Flattening 等によって解析が妨げられている場合は、通常の解析手順を機械的に続けず、
-
-
-
-1. 解析妨害要因を特定
-
-2. その仕組みを解析
-
-3. 可能な範囲で意味を復元
-
-4. 復元された情報を使って本来の処理を再解析
-
-
-
-という順序で進めてください。
-
-
+新しい重要関数や解析経路が見つかった場合は必要に応じて前のフェーズへ戻って再解析してください。
 
 ---
 
+# Ghidra / MCP の情報取得に失敗した場合
 
+MCP Tool の失敗、Decompiler failure、未定義コード、壊れた Function boundary 等が発生した場合、情報を推測で補完してはいけません。
 
-# 静的解析の限界
+可能であれば、
 
+- Instruction Listing
+- Xref
+- Raw bytes
+- Alternate function boundary
+- Caller / Callee
+- Data reference
 
+等の別の観点から確認してください。
 
-Ghidra MCP による静的解析だけでは確認できない事項を、確認済みとして記述しないでください。
-
-
-
-例えば以下は静的解析だけでは確定できない場合があります。
-
-
-
-* 実際の C2 応答
-
-* Runtime に生成される値
-
-* Environment 依存の分岐
-
-* 動的に取得される API
-
-* Runtime でのみ復号される Payload
-
-* Self-modifying code
-
-* 動的 unpack 後のコード
-
-
-
-その場合は、
-
-
-
-```text
-
-静的解析では未確認
-
-```
-
-
-
-と明記し、追加の Dynamic Analysis で確認すべき内容を提案してください。
-
-
+それでも確認できない場合は解析上の制約として記録してください。
 
 ---
 
+# 最終評価
 
+解析終了時に、収集した証拠を基にプログラム全体を評価してください。
 
-# 安全性
+最低限、
 
+- 何をするプログラムと考えられるか
+- その判断を支える主要な証拠
+- Malicious / Suspicious / Benign / Unknown
+- 確信度
+- 重要な未解決事項
+- Dynamic Analysis で追加確認すべき事項
 
+を明示してください。
 
-解析対象バイナリを、解析目的以外で実行しないでください。
-
-
-
-Ghidra MCP を用いた静的解析を基本とし、バイナリの実行を必要とする操作は勝手に行わないでください。
-
-
-
-追加の Dynamic Analysis が必要な場合は、実行せずに「追加調査推奨事項」として記載してください。
-
-
+結論は解析開始前の仮説ではなく、解析で得られた証拠から導いてください。
 
 ---
 
+# 完了前チェック
 
+レポート保存前に最低限以下を確認してください。
 
-# 最終チェック
+- Entry Point と主要 Call Flow を確認した
+- 主要関数を確認した
+- Imports / Exports を確認した
+- Strings と重要 Xref を確認した
+- Caller / Callee を追跡した
+- Indirect Call を必要な範囲で解析した
+- Dynamic API Resolution の可能性を確認した
+- API Hashing の可能性を確認した
+- Packing / Obfuscation を確認した
+- Anti-Debug / Anti-VM / Anti-Analysis を確認した
+- Crypto / Encoding を確認した
+- Network 処理を確認した
+- Process / Memory 操作を確認した
+- Persistence を確認した
+- Embedded Data を確認した
+- IOC 候補を整理した
+- Evidence と推定を区別した
+- 動的解析結果を捏造していない
+- 未確認事項を明示した
+- `template.md` を変更していない
+- レポートが `analysis_<filename>_report.md` として対象ファイルと同一ディレクトリに保存されている
 
-
-
-レポート作成前に必ず以下を確認してください。
-
-
-
-* Entry Point を追跡したか
-
-* 主要関数を確認したか
-
-* Import を確認したか
-
-* Strings を確認したか
-
-* Xrefs を確認したか
-
-* Caller / Callee を確認したか
-
-* Dynamic API Resolution を確認したか
-
-* API Hashing の可能性を確認したか
-
-* Anti-Debug を確認したか
-
-* Anti-VM を確認したか
-
-* 難読化を確認したか
-
-* 暗号 / エンコード処理を確認したか
-
-* Network 処理を確認したか
-
-* Process / Memory 操作を確認したか
-
-* Evidence と推定を区別したか
-
-* 未確認事項を明示したか
-
-
-
-確認後、最終レポートを `analysis_<ファイル名>_report.md` として保存してください。
-ただし、解析対象ファイルと同一のディレクトリ配下に配置してください。
-
+すべて確認した後、最終レポートを保存して解析を終了してください。
